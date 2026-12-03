@@ -6,7 +6,8 @@ import asyncio
 import socket
 
 from homeassistant import config_entries, exceptions
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 from homeassistant.const import (
     CONF_HOST,
     CONF_PORT,
@@ -29,6 +30,8 @@ from .const import (
     DEVICE_TYPE_OPENIPC,
     DEVICE_TYPE_BEWARD,
     DEVICE_TYPE_VIVOTEK,
+    CONF_WATCHED_PATHS,
+    DEFAULT_WATCHED_PATHS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -507,6 +510,37 @@ class OpenIPCConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_import(self, user_input=None):
         """Handle import from configuration.yaml."""
         return await self.async_step_user(user_input)
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry):
+        return OpenIPCOptionsFlow()
+
+
+class OpenIPCOptionsFlow(config_entries.OptionsFlow):
+    """Paths in OpenIPC/firmware whose changes make a nightly worth offering."""
+
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            paths = (path.strip().lstrip("/") for path in user_input[CONF_WATCHED_PATHS])
+            return self.async_create_entry(data={CONF_WATCHED_PATHS: [p for p in paths if p]})
+
+        current = self.config_entry.options.get(CONF_WATCHED_PATHS, DEFAULT_WATCHED_PATHS)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(CONF_WATCHED_PATHS, default=current): SelectSelector(
+                        SelectSelectorConfig(
+                            # Defaults stay listed so a removed one can be picked again
+                            options=sorted({*DEFAULT_WATCHED_PATHS, *current}),
+                            multiple=True,
+                            custom_value=True,
+                        )
+                    )
+                }
+            ),
+        )
 
 class CannotConnect(exceptions.HomeAssistantError):
     """Error to indicate we cannot connect."""

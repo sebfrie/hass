@@ -80,5 +80,19 @@
         }
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Firmware updates",
+        "description": "The firmware update entity offers a new OpenIPC nightly only if it changes files made for this camera's SoC (its defconfig, its family's board folder and driver package) or a file under one of the paths below.",
+        "data": {
+          "watched_paths": "Watched paths"
+        },
+        "data_description": {
+          "watched_paths": "Paths in the OpenIPC/firmware repository; each one matches every file that starts with it, e.g. general/package/majestic/. Type a path and press Enter to add it."
+        }
+      }
+    }
   }
 }
