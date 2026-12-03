@@ -251,6 +251,11 @@ action:
 - The firmware update entity pins the camera's SSH host key on first contact and refuses a different key afterwards, so the root password is never sent to another device on the camera's address
 - A factory reset of the camera or a different camera on the same IP address explains a new key; then submit the repair and the next connection pins the current key
 
+**No firmware update offered although a newer nightly exists:**
+- The firmware update entity offers a nightly only if it changes files made for the camera's SoC: its defconfig, `board/<family>/`, the `<vendor>-osdrv-<family>` package, or a file under one of the watched paths; the release notes list those files
+- Watched paths are set per camera under Settings → Devices & services → OpenIPC → Configure (default: `general/package/majestic/`); add or remove paths of the OpenIPC/firmware repository there
+- A camera more than 30 nightlies behind is offered the newest build regardless, and `update.install` with a `version` installs any nightly
+
 ---
 
 ## 🤝 Contributing

@@ -1,0 +1,54 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "OpenIPC-Kamera",
+        "description": "Gib die Daten deiner OpenIPC-Kamera ein",
+        "data": {
+          "name": "Kameraname",
+          "host": "IP-Adresse",
+          "port": "HTTP-Port",
+          "rtsp_port": "RTSP-Port",
+          "username": "Benutzername",
+          "password": "Passwort",
+          "stream_profile": "Stream-Profil"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung zur Kamera fehlgeschlagen",
+      "invalid_auth": "Ungültige Anmeldedaten",
+      "unknown": "Unerwarteter Fehler"
+    },
+    "abort": {
+      "already_configured": "Kamera ist bereits eingerichtet"
+    }
+  },
+  "issues": {
+    "ssh_host_key_changed": {
+      "title": "SSH-Hostschlüssel von {name} hat sich geändert",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "SSH-Hostschlüssel von {name} hat sich geändert",
+            "description": "Die Kamera unter {host} hat einen anderen SSH-Hostschlüssel gezeigt als beim ersten Kontakt. Firmware-Updates und die Prüfung der Firmware-Version sind gesperrt, bis du entscheidest.\n\nDas ist zu erwarten nach einem Zurücksetzen der Kamera auf Werkseinstellungen oder wenn jetzt eine andere Kamera diese Adresse nutzt. Andernfalls gibt sich womöglich ein anderes Gerät als die Kamera aus, um ihr Passwort abzugreifen.\n\nBestätige nur, wenn du weißt, warum sich der Schlüssel geändert hat. Die nächste Verbindung vertraut dann dem Schlüssel, den die Kamera zu diesem Zeitpunkt zeigt."
+          }
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Firmware-Updates",
+        "description": "Die Firmware-Update-Entität bietet ein neues OpenIPC-Nightly nur an, wenn es Dateien ändert, die für den Chip dieser Kamera gemacht sind (Build-Konfiguration, Board-Ordner und Treiberpaket der Chip-Familie), oder eine Datei unter einem der Pfade unten.",
+        "data": {
+          "watched_paths": "Beobachtete Pfade"
+        },
+        "data_description": {
+          "watched_paths": "Pfade im Repository OpenIPC/firmware; jeder erfasst alle Dateien, die mit ihm beginnen, z. B. general/package/majestic/. Pfad eintippen und mit Enter hinzufügen."
+        }
+      }
+    }
+  }
+}

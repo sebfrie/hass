@@ -10,6 +10,8 @@ from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.openipc import update
+from custom_components.openipc.config_flow import OpenIPCOptionsFlow
+from custom_components.openipc.const import CONF_WATCHED_PATHS, DEFAULT_WATCHED_PATHS, DOMAIN
 from custom_components.openipc.update import OpenIPCFirmwareUpdate, _parse_os_info
 
 OLD = "nightly-20261121-7f3c1e9"
@@ -73,3 +75,88 @@ async def _ready(value):
 
 def test_parse_os_info_skips_empty_values():
     assert _parse_os_info('BUILD_ID="x"\nCHIP=\nnoise') == {"BUILD_ID": "x"}
+
+
+DEFCONFIG = 'BR2_OPENIPC_SOC_MODEL="ssc338q"\nBR2_OPENIPC_SOC_FAMILY="infinity6e"\n'
+SOC_FILES = [
+    "br-ext-chip-sigmastar/configs/ssc338q_lite_defconfig",
+    "br-ext-chip-sigmastar/board/infinity6e/infinity6e-ssc012b.config",
+    "general/package/sigmastar-osdrv-infinity6e/files/kmod/mi_venc.ko",
+    "general/package/majestic/majestic.mk",
+]
+OTHER_FILES = [
+    "br-ext-chip-sigmastar/configs/ssc338q_ultimate_defconfig",
+    "br-ext-chip-hisilicon/configs/hi3536dv100_lite_defconfig",
+    "general/overlay/usr/sbin/sysupgrade",
+    "general/package/majestic-fonts/majestic-fonts.mk",
+]
+
+
+@pytest.mark.parametrize(
+    ("watched", "expected"),
+    [
+        (DEFAULT_WATCHED_PATHS, SOC_FILES),
+        ([], SOC_FILES[:3]),
+        (["general/package/majestic-fonts/"], SOC_FILES[:3] + OTHER_FILES[3:]),
+    ],
+)
+def test_relevant_files_keeps_this_soc_and_watched_paths(watched, expected):
+    found = update._relevant_files(
+        SOC_FILES + OTHER_FILES, "sigmastar", "ssc338q_lite", DEFCONFIG, watched
+    )
+    assert found == sorted(expected)
+
+
+@pytest.mark.parametrize(
+    ("installed", "changed", "offered"),
+    [
+        (OLD, {("7f3c1e9", "9e6a052"): OTHER_FILES}, False),
+        (OLD, {("7f3c1e9", "9e6a052"): OTHER_FILES[:1] + SOC_FILES[:1]}, True),
+        (OLD, {("7f3c1e9", "9e6a052"): None}, True),  # more files than GitHub lists
+        ("nightly-20261001-0000000", {}, True),  # too old to compare: offered as before
+        (NEW, {}, False),
+    ],
+)
+async def test_offer_only_builds_that_reach_the_soc(installed, changed, offered):
+    await _check_offer(installed, changed, DEFCONFIG, offered)
+
+
+async def test_offer_without_defconfig_falls_back_to_newest():
+    await _check_offer(OLD, {("7f3c1e9", "9e6a052"): OTHER_FILES}, None, True)
+
+
+async def test_offer_follows_watched_paths_option():
+    options = {CONF_WATCHED_PATHS: ["general/package/majestic-fonts/"]}
+    await _check_offer(OLD, {("7f3c1e9", "9e6a052"): OTHER_FILES}, DEFCONFIG, True, options)
+
+
+async def test_options_flow_edits_watched_paths(hass):
+    entry = MockConfigEntry(domain=DOMAIN, data={})
+    entry.add_to_hass(hass)
+
+    flow = OpenIPCOptionsFlow()
+    flow.hass, flow.handler = hass, entry.entry_id
+    form = await flow.async_step_init()
+    assert form["data_schema"]({}) == {CONF_WATCHED_PATHS: DEFAULT_WATCHED_PATHS}
+
+    result = await flow.async_step_init(
+        {CONF_WATCHED_PATHS: [" /general/package/majestic-af/ ", "general/package/majestic/", " "]}
+    )
+    assert result["data"] == {
+        CONF_WATCHED_PATHS: ["general/package/majestic-af/", "general/package/majestic/"]
+    }
+
+
+async def _check_offer(installed, changed, defconfig, offered, options=None):
+    entry = MagicMock(options=options or {})
+    entity = OpenIPCFirmwareUpdate(MagicMock(data={"parsed": {}}), entry)
+    entity._installed, entity._vendor, entity._platform = installed, "sigmastar", "ssc338q_lite"
+
+    async def changed_files(session, old, new):
+        return changed[(old, new)]
+
+    entity._async_changed_files = changed_files
+    entity._async_defconfig = lambda session, tag: _ready(defconfig)
+
+    builds = [{"tag_name": NEW}, {"tag_name": OLD}]
+    assert (await entity._async_offer(None, builds) is not None) is offered

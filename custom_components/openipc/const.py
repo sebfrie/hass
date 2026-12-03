@@ -17,6 +17,9 @@ CONF_RECORD_PATH = "record_path"
 CONF_RECORD_FORMAT = "record_format"
 # SSH host key of the camera, pinned on first contact (OpenSSH public key line)
 CONF_SSH_HOST_KEY = "ssh_host_key"
+# Paths in OpenIPC/firmware besides the SoC's own whose changes make a nightly worth offering
+CONF_WATCHED_PATHS = "watched_paths"
+DEFAULT_WATCHED_PATHS = ["general/package/majestic/"]
 
 # Device types
 CONF_DEVICE_TYPE = "device_type"

@@ -20,13 +20,14 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_SSH_HOST_KEY, DOMAIN
+from .const import CONF_SSH_HOST_KEY, CONF_WATCHED_PATHS, DEFAULT_WATCHED_PATHS, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
 SCAN_INTERVAL = timedelta(hours=6)
 
 GITHUB_API = "https://api.github.com/repos/OpenIPC/firmware"
+GITHUB_RAW = "https://raw.githubusercontent.com/OpenIPC/firmware"
 GITHUB_HEADERS = {
     "Accept": "application/vnd.github+json",
     "User-Agent": "homeassistant-openipc",
@@ -39,15 +40,40 @@ INSTALL_TIMEOUT = 900
 REBOOT_GRACE = 60
 VERIFY_INTERVAL = 15
 VERIFY_ATTEMPTS = 60
-# os-release carries the build; ipcinfo names the SoC and the image sensor
+# os-release carries the build and its platform; ipcinfo names the vendor, SoC and image sensor
 OS_INFO_CMD = (
     "cat /etc/os-release; "
+    'echo "VENDOR=$(ipcinfo -v 2>/dev/null)"; '
     'echo "CHIP=$(ipcinfo --chip-name 2>/dev/null)"; '
     'echo "SENSOR=$(ipcinfo --short-sensor 2>/dev/null)"'
 )
 MAX_NOTES_COMMITS = 40
+MAX_NOTES_FILES = 10
+# GitHub's compare lists at most 300 files; a list that long may hide a relevant one
+COMPARE_FILE_LIMIT = 300
 
 BUILD_RE = re.compile(r"^nightly-(\d{8})-([0-9a-f]+)$")
+
+
+def _relevant_files(
+    files: list[str], vendor: str, platform: str, defconfig: str, watched: list[str]
+) -> list[str]:
+    """Return the changed files made for this camera's SoC or under a watched path.
+
+    Shared scripts and packages change almost every night, mostly for other boards,
+    so only these make a build worth offering.
+    """
+    family = re.search(r'^BR2_OPENIPC_SOC_FAMILY="([^"]+)"', defconfig, re.M)
+    prefixes = (
+        f"br-ext-chip-{vendor}/configs/{platform}_defconfig",
+        *watched,
+        *(
+            (f"br-ext-chip-{vendor}/board/{family[1]}/", f"general/package/{vendor}-osdrv-{family[1]}/")
+            if family
+            else ()
+        ),
+    )
+    return sorted({f for f in files if f.startswith(prefixes)})
 
 
 def _build_date(build: str | None) -> str | None:
@@ -84,11 +110,29 @@ class OpenIPCFirmwareUpdate(CoordinatorEntity, UpdateEntity):
         self._attr_unique_id = f"{entry.entry_id}_firmware_update"
         self._installed: str | None = None
         self._hardware: str | None = None
+        self._vendor: str | None = None
+        self._platform: str | None = None
         self._latest: dict[str, Any] | None = None
+        # Files changed between consecutive nightlies (None: more than GitHub lists)
+        self._changed: dict[tuple[str, str], list[str] | None] = {}
+        self._defconfig: tuple[str, str] | None = None
+        self._relevant: list[str] = []
+        self._builds: list[dict[str, Any]] = []
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        self.async_on_remove(self.entry.add_update_listener(self._async_entry_updated))
         self._sync_device()
+
+    async def _async_entry_updated(self, hass, entry) -> None:
+        """Judge the known nightlies again, e.g. after the watched paths changed."""
+        if not self._builds:
+            return
+        try:
+            self._latest = await self._async_offer(async_get_clientsession(hass), self._builds)
+        except Exception as err:
+            _LOGGER.debug("Cannot check OpenIPC firmware changes: %s", err)
+        self.async_write_ha_state()
 
     @property
     def device_info(self):
@@ -139,12 +183,60 @@ class OpenIPCFirmwareUpdate(CoordinatorEntity, UpdateEntity):
             ) as resp:
                 resp.raise_for_status()
                 releases = await resp.json()
-            for release in releases:
-                if BUILD_RE.match(release.get("tag_name", "")):
-                    self._latest = release
-                    break
+            self._builds = [r for r in releases if BUILD_RE.match(r.get("tag_name", ""))]
+            if self._builds:
+                self._latest = await self._async_offer(session, self._builds)
         except Exception as err:
             _LOGGER.debug("Cannot fetch OpenIPC firmware releases: %s", err)
+
+    async def _async_offer(self, session, builds: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Return the newest build if a change since the installed one reaches this camera."""
+        newest = builds[0]
+        tags = [build["tag_name"] for build in builds]
+        if not (self._vendor and self._platform) or self._installed not in tags:
+            # shortcut: unknown platform or a build older than the last 30 nightlies
+            # cannot be compared, so the newest build is offered as before
+            self._relevant = []
+            return newest
+
+        # Consecutive nightlies, oldest first: each compare stays under GitHub's file limit
+        shas = [_build_sha(tag) for tag in reversed(tags[: tags.index(self._installed) + 1])]
+        cache, self._changed = self._changed, {}
+        for pair in zip(shas, shas[1:]):
+            self._changed[pair] = (
+                cache[pair] if pair in cache else await self._async_changed_files(session, *pair)
+            )
+        if None in self._changed.values():
+            self._relevant = ["(more files changed than GitHub lists)"]
+            return newest
+
+        defconfig = await self._async_defconfig(session, newest["tag_name"])
+        if defconfig is None:  # e.g. an OpenIPC/builder device image: no defconfig to match
+            self._relevant = []
+            return newest
+        files = [f for changed in self._changed.values() for f in changed]
+        watched = self.entry.options.get(CONF_WATCHED_PATHS, DEFAULT_WATCHED_PATHS)
+        self._relevant = _relevant_files(files, self._vendor, self._platform, defconfig, watched)
+        return newest if self._relevant else None
+
+    async def _async_changed_files(self, session, old: str, new: str) -> list[str] | None:
+        async with session.get(
+            f"{GITHUB_API}/compare/{old}...{new}", headers=GITHUB_HEADERS, timeout=HTTP_TIMEOUT
+        ) as resp:
+            resp.raise_for_status()
+            files = [f["filename"] for f in (await resp.json()).get("files", [])]
+        return None if len(files) >= COMPARE_FILE_LIMIT else files
+
+    async def _async_defconfig(self, session, tag: str) -> str | None:
+        """Buildroot defconfig of this camera's image in a build (None if there is none)."""
+        if not self._defconfig or self._defconfig[0] != tag:
+            path = f"br-ext-chip-{self._vendor}/configs/{self._platform}_defconfig"
+            async with session.get(f"{GITHUB_RAW}/{tag}/{path}", timeout=HTTP_TIMEOUT) as resp:
+                if resp.status == 404:
+                    return None
+                resp.raise_for_status()
+                self._defconfig = (tag, await resp.text())
+        return self._defconfig[1]
 
     async def async_release_notes(self) -> str | None:
         """Return commits between the installed and the latest build."""
@@ -152,6 +244,13 @@ class OpenIPCFirmwareUpdate(CoordinatorEntity, UpdateEntity):
             return None
         latest_tag = self._latest["tag_name"]
         header = f"Build [{latest_tag}]({self._latest.get('html_url', '')})\n\n"
+        if self._relevant:
+            header += f"Changes for {self._platform}:\n" + "".join(
+                f"- `{f}`\n" for f in self._relevant[:MAX_NOTES_FILES]
+            )
+            if len(self._relevant) > MAX_NOTES_FILES:
+                header += f"- ... and {len(self._relevant) - MAX_NOTES_FILES} more files\n"
+            header += "\n"
         old_sha = _build_sha(self._installed)
         new_sha = _build_sha(latest_tag)
         if not (old_sha and new_sha) or old_sha == new_sha:
@@ -293,6 +392,8 @@ class OpenIPCFirmwareUpdate(CoordinatorEntity, UpdateEntity):
             return False
         info = _parse_os_info(result.stdout)
         self._installed = info.get("BUILD_ID")
+        self._vendor = info.get("VENDOR")
+        self._platform = info.get("BUILD_PLATFORM")
         self._hardware = " / ".join(
             info[key].upper() for key in ("CHIP", "SENSOR") if info.get(key)
         ) or None
