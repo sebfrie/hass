@@ -93,7 +93,7 @@ class OpenIPCDataUpdateCoordinator(DataUpdateCoordinator):
                     camera_name
                 )
                 # Запускаем подключение в фоне
-                hass.async_create_task(self._async_connect_beward())
+                entry.async_create_background_task(hass, self._async_connect_beward(), "openipc_async_connect_beward")
                 _LOGGER.info(f"✅ Beward device created for {camera_name}")
             except Exception as err:
                 _LOGGER.error(f"❌ Failed to create Beward device: {err}")
@@ -109,7 +109,7 @@ class OpenIPCDataUpdateCoordinator(DataUpdateCoordinator):
                     self.password,
                     camera_name
                 )
-                hass.async_create_task(self._async_connect_vivotek())
+                entry.async_create_background_task(hass, self._async_connect_vivotek(), "openipc_async_connect_vivotek")
                 _LOGGER.info(f"✅ Vivotek device created for {camera_name}")
             except Exception as err:
                 _LOGGER.error(f"❌ Failed to create Vivotek device: {err}")
@@ -124,7 +124,7 @@ class OpenIPCDataUpdateCoordinator(DataUpdateCoordinator):
                     self.password,
                     port=9000  # Порт из конфига камеры
                 )
-                hass.async_create_task(self._async_check_osd())
+                entry.async_create_background_task(hass, self._async_check_osd(), "openipc_async_check_osd")
                 _LOGGER.debug(f"OSD manager created for {camera_name}")
             except Exception as err:
                 _LOGGER.error(f"❌ Failed to create OSD manager: {err}")
@@ -133,7 +133,7 @@ class OpenIPCDataUpdateCoordinator(DataUpdateCoordinator):
         self.addon = OpenIPCAddonManager(hass)
         
         # Запускаем задачу для обнаружения аддона
-        hass.async_create_task(self._async_discover_addon())
+        entry.async_create_background_task(hass, self._async_discover_addon(), "openipc_async_discover_addon")
         
         # Set by the duration selects, read by the record / QR scan buttons
         self.recording_duration = 60
@@ -205,10 +205,13 @@ class OpenIPCDataUpdateCoordinator(DataUpdateCoordinator):
             async with asyncio.timeout(10):
                 _LOGGER.debug("Attempting to fetch data from camera %s", self.host)
                 
-                config_data = await self._get_json_config()
-                metrics_data = await self._get_metrics()
-                status_data = await self._get_camera_status()
-                recording_status = await self.async_get_recording_status()
+                # Independent requests, each handling its own errors: wait for the slowest only
+                config_data, metrics_data, status_data, recording_status = await asyncio.gather(
+                    self._get_json_config(),
+                    self._get_metrics(),
+                    self._get_camera_status(),
+                    self.async_get_recording_status(),
+                )
                 
                 parsed_data = self._parse_camera_data(config_data, metrics_data, status_data)
                 

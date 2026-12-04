@@ -65,7 +65,6 @@ async def get_recording_status(coordinator):
     """Get recording status."""
     endpoints = [
         RECORD_STATUS,
-        "/cgi-bin/record.cgi?action=status",
         "/api/v1/record/status",
     ]
     
