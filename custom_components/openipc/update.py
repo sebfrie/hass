@@ -77,6 +77,21 @@ def _relevant_files(
     return sorted({f for f in files if f.startswith(prefixes)})
 
 
+def _has_artifact(build: dict[str, Any], platform: str | None) -> bool:
+    """Whether a nightly ships an image for the platform (sysupgrade aborts otherwise).
+
+    Stock images are stamped {soc}_{variant} and published as
+    openipc.{soc}-{nor|nand}-{variant}[-split].tgz. A nightly can miss a variant when
+    its build failed. Other platforms (builder images) cannot be checked.
+    """
+    parts = (platform or "").split("_")
+    if len(parts) != 2 or not all(parts):
+        return True
+    soc, variant = (re.escape(part) for part in parts)
+    pattern = re.compile(rf"^openipc\.{soc}-(nor|nand)-{variant}(-split)?\.tgz$")
+    return any(pattern.match(asset.get("name", "")) for asset in build.get("assets", []))
+
+
 def _build_date(build: str | None) -> str | None:
     match = BUILD_RE.match(build or "")
     return match.group(1) if match else None
@@ -197,16 +212,25 @@ class OpenIPCFirmwareUpdate(CoordinatorEntity, UpdateEntity):
 
     async def _async_offer(self, session, builds: list[dict[str, Any]]) -> dict[str, Any] | None:
         """Return the newest build if a change since the installed one reaches this camera."""
-        newest = builds[0]
         tags = [build["tag_name"] for build in builds]
+        # The newest nightly may lack this camera's image: offer the newest that has it
+        first = next((i for i, b in enumerate(builds) if _has_artifact(b, self._platform)), None)
+        if first is None:
+            self._relevant = []
+            return None
+        newest = builds[first]
         if not (self._vendor and self._platform) or self._installed not in tags:
             # shortcut: unknown platform or a build older than the last 30 nightlies
             # cannot be compared, so the newest build is offered as before
             self._relevant = []
             return newest
+        installed_at = tags.index(self._installed)
+        if first >= installed_at:  # the installed build is already the newest one
+            self._relevant = []
+            return None
 
         # Consecutive nightlies, oldest first: each compare stays under GitHub's file limit
-        shas = [_build_sha(tag) for tag in reversed(tags[: tags.index(self._installed) + 1])]
+        shas = [_build_sha(tag) for tag in reversed(tags[first : installed_at + 1])]
         cache, self._changed = self._changed, {}
         for pair in zip(shas, shas[1:]):
             self._changed[pair] = (
