@@ -158,5 +158,20 @@ async def _check_offer(installed, changed, defconfig, offered, options=None):
     entity._async_changed_files = changed_files
     entity._async_defconfig = lambda session, tag: _ready(defconfig)
 
-    builds = [{"tag_name": NEW}, {"tag_name": OLD}]
+    builds = [build(NEW), build(OLD)]
     assert (await entity._async_offer(None, builds) is not None) is offered
+
+
+def build(tag, *assets):
+    names = assets or ("openipc.ssc338q-nor-lite-split.tgz",)
+    return {"tag_name": tag, "assets": [{"name": name} for name in names]}
+
+
+async def test_offer_skips_nightlies_without_an_image_for_the_camera():
+    entity = OpenIPCFirmwareUpdate(MagicMock(data={"parsed": {}}), MagicMock(options={}))
+    entity._platform = "ssc338q_lite"  # no vendor: offered without comparing changes
+    ultimate = "openipc.ssc338q-nor-ultimate-split.tgz"
+
+    builds = [build(NEW, ultimate), build("nightly-20261122-aaaaaaa"), build(OLD)]
+    assert await entity._async_offer(None, builds) == builds[1]
+    assert await entity._async_offer(None, [build(NEW, ultimate), build(OLD, ultimate)]) is None
