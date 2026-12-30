@@ -74,9 +74,9 @@ Integration for managing OpenIPC, Beward, and Vivotek cameras in Home Assistant,
 
 ### 2. OpenIPC Camera Integration
 
-**Via HACS (recommended):**
-1. Open HACS → Integrations → ⋮ → Custom repositories
-2. Add `https://github.com/sebfrie/hass` with category **Integration**
+**Via Marketplace (recommended):**
+1. Go to **Settings → Marketplace → Add from link**
+2. Enter `https://github.com/sebfrie/hass` as GitHub Link and click **Add**
 3. Find **OpenIPC Camera** and install
 4. Restart Home Assistant
 
@@ -190,7 +190,7 @@ action:
 
 1. Add repository: `https://github.com/definitio/ha-rhvoice-addon`
 2. Install the **RHVoice** Home Assistant addon
-3. Install the RHVoice integration via HACS
+3. Install the RHVoice integration via Marketplace
 4. In integration settings, set host to `localhost`
 
 ---
@@ -199,7 +199,7 @@ action:
 
 ```
 /
-├── custom_components/openipc/     # HA Integration (HACS)
+├── custom_components/openipc/     # HA Integration (Marketplace, formerly known as HACS)
 ├── openipc-bridge/                # HA Addon
 │   ├── Dockerfile
 │   ├── config.yaml
